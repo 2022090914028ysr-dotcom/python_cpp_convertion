@@ -39,6 +39,14 @@ build.ninja
 .ninja_deps
 .ninja_log
 
+# Local diagnostics and generated Catkin metadata (not source)
+/diagnostics/
+/NavOA_ws/.catkin_tools/
+/NavOA_ws/navoa_avoid_analysis.png
+/NavOA_ws/tools/thirdparty/dep_overlay/
+/NavOA_ws/tools/thirdparty/**/*.so
+/NavOA_ws/tools/thirdparty/**/*.a
+
 # C++ migration build and install trees (not source)
 /NavOA_ws/build_cpp/
 /NavOA_ws/install_cpp/

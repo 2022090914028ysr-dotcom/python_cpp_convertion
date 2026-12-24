@@ -1,2 +1,0 @@
-- setup-file:
-    local-name: /userdata/Robit_SlamNav/NavOA_ws/devel_isolated/cartographer_ros_msgs/setup.sh
