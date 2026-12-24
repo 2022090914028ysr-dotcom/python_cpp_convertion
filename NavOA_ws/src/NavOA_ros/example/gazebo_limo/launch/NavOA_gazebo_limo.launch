@@ -1,0 +1,178 @@
+<launch>
+    <arg name="use_sim_time" default="false"/>
+    <arg name="use_depth_obstacles" default="false"/>
+    <param name="use_sim_time" value="$(arg use_sim_time)"/>
+    
+    <arg name="config_file" default='$(find NavOA_ros)/example/gazebo_limo/config/NavOA_planner_limo.yaml'/>
+    <arg name="map_frame" default='map'/>
+    <arg name="base_frame" default='base_link'/>
+    <arg name="lidar_frame" default='laser_frame'/>
+    <arg name="scan_range" default='0.1 5.0'/>
+    <arg name="ref_speed" default="0.35"/>
+    <arg name="scan_angle_range" default='-3.14 3.14'/>
+    <arg name="marker_size" default='0.05'/>
+    <arg name="marker_z" default='0.3'/>
+    <arg name="scan_downsample" default='2'/>
+    <arg name="dune_checkpoint" default='$(find NavOA_ros)/example/gazebo_limo/pretrain_limo/diff_robot_default/model_1500.pth'/>
+    <arg name="use_rknn" default="true"/>
+    <arg name="dune_rknn" default="$(find NavOA_ros)/example/gazebo_limo/pretrain_limo/$(optenv NAV_RKNN_MODEL model_5000_obs_point_net_rk3572_v104_fp16.rknn)"/>
+    <arg name="rknn_target" default="$(optenv RKNN_TARGET rk3572)"/>
+    <arg name="rknn_core" default="auto"/>
+    <arg name="refresh_initial_path" default='true'/>
+    <arg name="control_rate" default="50.0"/>
+    <arg name="heading_align_enabled" default="true"/>
+    <arg name="heading_align_enter_angle" default="0.6"/>
+    <arg name="heading_align_exit_angle" default="0.2"/>
+    <arg name="heading_align_angular_speed" default="1.2"/>
+    <arg name="heading_align_kp" default="1.0"/>
+    <arg name="heading_align_angular_accel" default="0.0"/>
+    <arg name="heading_align_min_distance" default="0.30"/>
+    <arg name="vel_filter_cmd_out_topic" default="/cmd_vel"/>
+    <arg name="ultrasonic_evade_lateral_speed" default="0.3"/>
+    <arg name="front_center_angle" default="0.0"/>
+    <arg name="turn_deadband" default="0.4"/>
+    <arg name="turn_low_angular_z" default="0.5"/>
+    <arg name="turn_high_angular_z" default="0.8"/>
+    <arg name="linear_deadband" default="0.05"/>
+    <arg name="linear_min_speed" default="0.2"/>
+    <arg name="linear_full_speed" default="0.2"/>
+    <arg name="front_reverse_trigger_distance" default="0.23"/>
+    <arg name="front_reverse_duration" default="1.0"/>
+    <arg name="front_reverse_pause_duration" default="0.5"/>
+    <arg name="front_reverse_speed" default="-0.3"/>
+
+    <!-- 前向倒车触发源: ultrasonic (/ultrasonic/front), scan2_xdist (/scan2_xdist) 或 tof (/tof/front) -->
+    <arg name="front_reverse_source" default="tof"/>
+    <arg name="front_reverse_scan_topic" default="/scan2_xdist"/>
+    <arg name="front_reverse_scan_trigger_distance" default="0.33"/>
+    <arg name="front_reverse_tof_topic" default="/tof/front"/>
+    <arg name="front_reverse_tof_trigger_distance" default="0.32"/>
+    <!-- 左右避障传感器: TOF 替换超声波 -->
+    <arg name="tof_left_topic" default="/tof/left"/>
+    <arg name="tof_right_topic" default="/tof/right"/>
+    <arg name="tof_timeout" default="1.0"/>
+
+    <!-- Path-level recovery shared by manual navigation and exploration. -->
+    <arg name="path_progress_timeout" default="25.0"/>
+    <arg name="path_progress_distance" default="0.20"/>
+    <arg name="path_replan_cooldown" default="5.0"/>
+    <arg name="path_max_replan_attempts" default="3"/>
+    <arg name="empty_plan_threshold" default="3"/>
+    <arg name="path_segment_length" default="0.5"/>
+    <arg name="path_reach_tolerance" default="0.25"/>
+    <arg name="clear_costmaps_service" default="/move_base/clear_costmaps"/>
+
+    <arg name="return_to_previous_goal_enabled" default="false"/>
+    <arg name="goal_timeout_button_enabled" default="false"/>
+    <arg name="goal_timeout_button_topic" default="/app_controller/button"/>
+    <arg name="goal_timeout_button_id" default="9"/>
+    <arg name="goal_timeout_button_event_type" default="1"/>
+    <arg name="goal_timeout_button_release_event_type" default="0"/>
+    <arg name="goal_timeout_button_release_delay" default="0.10"/>
+    <arg name="goal_timeout_button_send_release" default="true"/>
+
+    <node name="path_segment_publisher" pkg="NavOA_ros" type="path_segment_publisher" output="screen">
+      <param name="map_frame" value="$(arg map_frame)" />
+      <param name="base_frame" value="$(arg base_frame)" />
+      <param name="progress_timeout" value="$(arg path_progress_timeout)" />
+      <param name="progress_distance" value="$(arg path_progress_distance)" />
+      <param name="replan_cooldown" value="$(arg path_replan_cooldown)" />
+      <param name="max_replan_attempts" value="$(arg path_max_replan_attempts)" />
+      <param name="empty_plan_threshold" value="$(arg empty_plan_threshold)" />
+      <param name="segment_length" value="$(arg path_segment_length)" />
+      <param name="reach_tolerance" value="$(arg path_reach_tolerance)" />
+      <param name="clear_costmaps_service" value="$(arg clear_costmaps_service)" />
+    </node>
+    <node name="vel_filter" pkg="NavOA_ros" type="vel_filter" output="screen">
+      <param name="cmd_in_topic" value="/cmd_vel_tem" />
+      <param name="cmd_out_topic" value="$(arg vel_filter_cmd_out_topic)" />
+      <param name="cmd_timeout" value="1" />
+      <param name="publish_rate" value="100.0" />
+      <param name="max_forward_speed" value="0.5" />
+      <param name="linear_deadband" value="$(arg linear_deadband)" />
+      <param name="linear_min_speed" value="$(arg linear_min_speed)" />
+      <param name="linear_full_speed" value="$(arg linear_full_speed)" />
+      <param name="turn_deadband" value="$(arg turn_deadband)" />
+      <param name="turn_low_angular_z" value="$(arg turn_low_angular_z)" />
+      <param name="turn_high_angular_z" value="$(arg turn_high_angular_z)" />
+      <param name="enable_ultrasonic_bumper" value="true" />
+      <param name="ultrasonic_stop_distance" value="0.16" />
+      <param name="ultrasonic_slow_distance" value="0.16" />
+      <param name="ultrasonic_side_stop_distance" value="0.35" />
+      <param name="ultrasonic_blend_distance" value="0.20" />
+      <param name="ultrasonic_evade_lateral_speed" value="$(arg ultrasonic_evade_lateral_speed)" />
+      <param name="front_center_angle" value="$(arg front_center_angle)" />
+      
+      <param name="ultrasonic_linear_evade" value="false" />
+      <param name="enable_auto_reverse" value="true" />
+      <param name="front_reverse_trigger_distance" value="$(arg front_reverse_trigger_distance)" />
+      <param name="front_reverse_duration" value="$(arg front_reverse_duration)" />
+      <param name="front_reverse_pause_duration" value="$(arg front_reverse_pause_duration)" />
+      <param name="front_reverse_speed" value="$(arg front_reverse_speed)" />
+      <param name="front_reverse_source" value="$(arg front_reverse_source)" />
+      <param name="front_reverse_scan_topic" value="$(arg front_reverse_scan_topic)" />
+      <param name="front_reverse_scan_trigger_distance" value="$(arg front_reverse_scan_trigger_distance)" />
+      <param name="front_reverse_tof_topic" value="$(arg front_reverse_tof_topic)" />
+      <param name="front_reverse_tof_trigger_distance" value="$(arg front_reverse_tof_trigger_distance)" />
+      <param name="tof_left_topic" value="$(arg tof_left_topic)" />
+      <param name="tof_right_topic" value="$(arg tof_right_topic)" />
+      <param name="tof_timeout" value="$(arg tof_timeout)" />
+      <param name="enable_camscan_bias" value="false" />
+      <param name="camscan_front_threshold" value="0.50" />
+      <param name="camscan_bias_gain" value="0.50" />
+      <param name="enable_camscan_bumper" value="true" />
+      <param name="camscan_stop_distance" value="0.40" />
+      <param name="camscan_slow_distance" value="0.40" />
+    </node>
+
+    <!-- NavOA controller (C++ navoa_node, migrated from NavOA_node.py). -->
+    <node name="navoa_control" pkg="NavOA_ros" type="navoa_node" output="screen">
+      <param name="use_depth_obstacles" value="$(arg use_depth_obstacles)"/>
+      <param name="depth_obstacle_topic" value="/obstacle_points"/>
+      <param name="depth_obstacle_timeout" value="1.5"/>
+      <param name="require_explicit_goal" value="true" />
+      <param name="return_to_previous_goal_enabled" value="$(arg return_to_previous_goal_enabled)" />
+      <param name="goal_timeout_button_enabled" value="$(arg goal_timeout_button_enabled)" />
+      <param name="goal_timeout_button_topic" value="$(arg goal_timeout_button_topic)" />
+      <param name="goal_timeout_button_id" value="$(arg goal_timeout_button_id)" />
+      <param name="goal_timeout_button_event_type" value="$(arg goal_timeout_button_event_type)" />
+      <param name="goal_timeout_button_release_event_type" value="$(arg goal_timeout_button_release_event_type)" />
+      <param name="goal_timeout_button_release_delay" value="$(arg goal_timeout_button_release_delay)" />
+      <param name="goal_timeout_button_send_release" value="$(arg goal_timeout_button_send_release)" />
+        <param name="config_file" value="$(arg config_file)"/>
+        <param name="map_frame" value="$(arg map_frame)"/>
+        <param name="base_frame" value="$(arg base_frame)"/>
+        <param name="lidar_frame" value="$(arg lidar_frame)"/>
+        <param name="ref_speed" value="$(arg ref_speed)"/>
+        <param name="scan_range" value="$(arg scan_range)"/>
+        <param name="scan_angle_range" value="$(arg scan_angle_range)"/>
+        <param name="marker_size" value="$(arg marker_size)"/>
+        <param name="scan_downsample" value="$(arg scan_downsample)"/>
+        <param name="dune_checkpoint" value="$(arg dune_checkpoint)"/>
+        <param name="use_rknn" value="$(arg use_rknn)"/>
+        <param name="dune_rknn" value="$(arg dune_rknn)"/>
+        <param name="rknn_target" value="$(arg rknn_target)"/>
+        <param name="rknn_core" value="$(arg rknn_core)"/>
+        <param name="refresh_initial_path" value="$(arg refresh_initial_path)"/>
+        <param name="control_rate" value="$(arg control_rate)"/>
+        <param name="heading_align_enabled" value="$(arg heading_align_enabled)"/>
+        <param name="heading_align_enter_angle" value="$(arg heading_align_enter_angle)"/>
+        <param name="heading_align_exit_angle" value="$(arg heading_align_exit_angle)"/>
+        <param name="heading_align_angular_speed" value="$(arg heading_align_angular_speed)"/>
+        <param name="heading_align_kp" value="$(arg heading_align_kp)"/>
+        <param name="heading_align_angular_accel" value="$(arg heading_align_angular_accel)"/>
+        <param name="heading_align_min_distance" value="$(arg heading_align_min_distance)"/>
+        <remap from="/scan" to="/scan"/>
+        <!-- <remap from="/scan" to="/mergescan"/> -->
+        <remap from="/NavOA_cmd_vel" to="/cmd_vel_tem"/>
+        <!-- Keep NavOA output off /cmd_vel; vel_filter is the only writer to /cmd_vel. -->
+        <!-- <remap from="/NavOA_cmd_vel" to="/cmd_vel"/> -->
+        <!-- <remap from="/NavOA_goal" to="/move_base_simple/goal"/> -->
+        <remap from="/NavOA_goal" to="/split_goal"/>
+        
+        <remap from="/initial_path" to="/move_base/GlobalPlanner/plan"/>
+
+    </node>
+
+
+</launch>

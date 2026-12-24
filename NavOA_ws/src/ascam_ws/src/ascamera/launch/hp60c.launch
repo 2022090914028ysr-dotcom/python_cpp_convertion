@@ -1,0 +1,25 @@
+<launch>
+    <arg name="argPath" default="$(find ascamera)/configurationfiles"/>
+    <arg name="fps" default="30"/>
+    <node pkg="ascamera" name="ascamera_hp60c" type="ascamera_node" respawn="true" output="screen">
+        <param name="depth_width"  type="int" value="640"/>
+        <param name="depth_height" type="int" value="480"/>
+        <param name="rgb_width"    type="int" value="640"/>
+        <param name="rgb_height"   type="int" value="480"/>
+        <param name="fps"          type="int" value="$(arg fps)"/>
+        <param name="usb_bus_no"   type="int" value="-1"/>
+        <param name="usb_path"     type="str" value="null"/>
+        <param name="confiPath"    type="str" value="$(arg argPath)"/>
+        <param name="color_pcl"    type="boolean" value="false"/>
+        <param name="pub_mono8"    type="boolean" value="false"/>
+        <param name="pub_tfTree"   type="boolean" value="false"/>   <!-- keep false: we own the TF -->
+    </node>
+
+    <!-- bridge: base_link -> camera root (plain mount, camera is level) -->
+    <node pkg="tf2_ros" type="static_transform_publisher" name="cam_mount_tf"
+          args="0.10 0.00 -0.09  0.0 0.0 0.0  base_link ascamera_hp60c_camera_link_0" />
+
+    <!-- optical edge: camera root -> the frame the cloud is actually stamped with -->
+    <node pkg="tf2_ros" type="static_transform_publisher" name="depth_optical_tf"
+          args="0 0 0  -0.5 0.5 -0.5 0.5  ascamera_hp60c_camera_link_0 ascamera_hp60c_ascamera_0" />
+</launch>

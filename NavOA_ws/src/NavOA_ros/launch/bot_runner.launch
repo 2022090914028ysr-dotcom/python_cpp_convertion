@@ -1,0 +1,4 @@
+<launch>
+    <!-- Velocity Subscriber Node (C++ port of velocity_subscriber.py) -->
+    <node name="velocity_subscriber" pkg="NavOA_ros" type="velocity_subscriber" output="screen" />
+</launch>

@@ -1,0 +1,33 @@
+<launch>
+  <!-- Standalone launch for the RK3572 M8001 driver (tof_driver_node).
+       Reads coherent six-channel records from a character device. Publishes:
+         /tof/ch1..chN  tof_ros/TofSample   per-channel sample (distance_raw = mm)
+         /tof/group     tof_ros/TofGroup    latest per-channel snapshot (throttled)
+         /tof/scan      tof_ros/TofScan     full driver diagnostics for each scan
+         /tof/front     std_msgs/Float32    min of valid front channels (vel_filter)
+         /tof/upright   std_msgs/Float32    min of valid ch4 samples
+         /tof/left      std_msgs/Float32    min of valid ch1 samples
+         /tof/right     std_msgs/Float32    min of valid ch5 samples
+
+       Sensor layout: ch2,ch3,ch6 = front; ch1 = left; ch4 = upright; ch5 = right.
+       /tof/front takes the min over `front_channels` only (upright/left/right excluded).
+
+       This node opens only the M8001 character device; it does not configure or
+       read a UART. -->
+
+  <arg name="device"           default="/dev/robit-m8001" />
+  <arg name="front_channels"   default="[2, 3, 6]" />  <!-- channels counted in /tof/front (upright/left/right excluded) -->
+  <arg name="scale"            default="0.001" />   <!-- distance_raw (mm) -> m -->
+  <arg name="confidence_min"   default="30" />
+  <arg name="group_interval"   default="0.1" />     <!-- s between /tof/group snapshots -->
+  <arg name="frame_id"         default="" />        <!-- Header.frame_id on /tof/group -->
+
+  <node pkg="tof_ros" name="tof_driver_node" type="tof_driver_node" output="screen">
+    <param name="device"           type="str"    value="$(arg device)" />
+    <param name="scale"            type="double" value="$(arg scale)" />
+    <param name="confidence_min"   type="int"    value="$(arg confidence_min)" />
+    <param name="group_interval"   type="double" value="$(arg group_interval)" />
+    <param name="frame_id"         type="str"    value="$(arg frame_id)" />
+    <rosparam param="front_channels" subst_value="true">$(arg front_channels)</rosparam>
+  </node>
+</launch>

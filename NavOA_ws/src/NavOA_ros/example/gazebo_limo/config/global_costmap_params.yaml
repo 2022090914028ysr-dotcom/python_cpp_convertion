@@ -1,0 +1,60 @@
+global_costmap:
+  global_frame: map
+  robot_base_frame: base_link
+  # 2Hz: GlobalPlanner 是进程内插件,直接读 costmap,update_frequency 即障碍标记
+  # 进入规划视野的延迟上限(1Hz≈1s → 2Hz≈500ms)。经用户确认覆盖原 1Hz 约束;
+  # 带宽开销不变(publish 保持 1Hz 全图发布,订阅者仅 RViz)。
+  update_frequency: 2
+  publish_frequency: 1.0
+  transform_tolerance: 2.0
+
+  static_map: true
+  rolling_window: false
+  track_unknown_space: true
+
+  plugins:
+    - {name: static_layer,    type: "costmap_2d::StaticLayer"}
+    - {name: obstacle_layer,  type: "costmap_2d::ObstacleLayer"}
+    - {name: inflation_layer, type: "costmap_2d::InflationLayer"}
+
+  static_layer:
+    map_topic: /map
+    subscribe_to_updates: true
+    track_unknown_space: true
+    trinary_costmap: true
+    lethal_cost_threshold: 50
+    unknown_cost_value: -1
+
+  # Live obstacles come from /scan. The depth STVL plugin is not installed on
+  # this RK3572, and /obstacle_points is not published, so that layer is omitted.
+  # combination_method: 1 (Maximum) keeps a marked lethal cell from being
+  # cleared by a free ray in the same update.
+  obstacle_layer:
+    enabled: true
+    combination_method: 1
+    track_unknown_space: false
+    footprint_clearing_enabled: true
+    observation_sources: scan
+    scan:
+      data_type: LaserScan
+      topic: /scan
+      marking: true
+      clearing: true
+      inf_is_valid: true
+      min_obstacle_height: -0.2
+      max_obstacle_height: 2.0
+      obstacle_range: 4.5
+      raytrace_range: 5.0
+      observation_persistence: 0.0
+      expected_update_rate: 0.0
+
+  inflation_layer:
+    enabled: true
+    # 0.20x0.30 footprint → 内切半径 0.10, 半宽 0.15。5cm 净空要求机器边缘
+    # 离障碍 ~0.05m, 故膨胀势场需覆盖 内切(0.10)+净空(0.05)+衰减尾。
+    # radius 0.30 覆盖到 ~0.30m;csf 2.0 势场较软,路径被推向走廊中线。
+    # 贴边/居中不理想时:加大 radius 或降低 csf 会推得更远。
+    inflation_radius: 0.30
+    cost_scaling_factor: 2.0
+
+  always_send_full_costmap: true

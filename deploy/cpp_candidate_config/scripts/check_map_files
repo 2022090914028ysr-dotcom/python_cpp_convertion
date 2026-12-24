@@ -1,0 +1,32 @@
+#!/bin/sh
+# Fail before navigation if an external map file is absent.
+# A YAML image: entry is resolved next to the YAML file. This does not create maps.
+missing=0
+for path in "$@"; do
+  if [ ! -f "$path" ]; then
+    echo "MISSING external map file: $path" >&2
+    missing=1
+    continue
+  fi
+  case "$path" in
+    *.yaml|*.yml)
+      image=$(awk '/^image:/ {print $2; exit}' "$path")
+      if [ -n "$image" ]; then
+        case "$image" in
+          /*) pgm="$image" ;;
+          *) pgm="$(dirname "$path")/$image" ;;
+        esac
+        if [ ! -f "$pgm" ]; then
+          echo "MISSING map image referenced by $path: $pgm" >&2
+          missing=1
+        fi
+      fi
+      ;;
+  esac
+done
+if [ "$missing" -ne 0 ]; then
+  echo "Place nav.pbstream, nav.yaml, and the YAML image under NAV_MAP_DIR. No site map is bundled." >&2
+  exit 1
+fi
+echo "External map files present: $*"
+exit 0

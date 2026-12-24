@@ -1,0 +1,106 @@
+<launch>
+  <!--
+    Nav-only bringup for running alongside an external localization stack (e.g. carto_ws).
+    Starts:
+      - move_base (global planner + costmaps)
+      - NavOA controller stack (NavOA_gazebo_limo.launch)
+    Does NOT start:
+      - cartographer localization
+      - lidar/odom drivers
+  -->
+
+  <arg name="use_sim_time" default="false"/>
+  <arg name="enable_map_server" default="false"/>
+  <arg name="map_file" default="$(find nav_maps)/maps/meeting_room.yaml" />
+  <arg name="global_map_topic" default="/map"/>
+  <arg name="move_base_cmd_topic" default="/move_base_cmd_vel"/>
+  <arg name="enable_depth_obstacles" default="true"/>
+  <arg name="use_depth_obstacles" default="false"/>
+  <arg name="publish_camera_tf" default="true"/>
+  <arg name="depth_stamp_mode" default="sensor"/>
+  <arg name="planner_frequency" default="1.0"/>
+  <!-- Navigation recovery: do not allow planning or local avoidance to hang forever. -->
+  <arg name="oscillation_timeout" default="0.0"/>
+  <arg name="oscillation_distance" default="0.0"/>
+  <arg name="max_planning_retries" default="-1"/>
+  <arg name="path_progress_timeout" default="125.0"/>
+  <arg name="path_progress_distance" default="0.20"/>
+  <arg name="path_replan_cooldown" default="5.0"/>
+  <arg name="path_max_replan_attempts" default="99"/>
+  <arg name="empty_plan_threshold" default="99"/>
+  <arg name="path_segment_length" default="0.5"/>
+  <arg name="path_reach_tolerance" default="0.25"/>
+  <arg name="clear_costmaps_service" default="/move_base/clear_costmaps"/>
+  <arg name="launch_rviz" default="false"/>
+  <arg name="rviz_config" default="$(find NavOA_ros)/example/gazebo_limo/rviz/robit_map.rviz"/>
+
+  <param name="use_sim_time" value="$(arg use_sim_time)"/>
+
+  <!-- Keep map_server off by default to avoid duplicate /map when external localization already publishes it. -->
+  <node if="$(arg enable_map_server)" name="map_server" pkg="map_server" type="map_server" args="$(arg map_file)"/>
+
+  <node pkg="move_base" type="move_base" respawn="false" name="move_base" output="screen">
+    <!-- NavOA handles final motion commands via vel_filter; keep move_base cmd_vel separate. -->
+    <remap from="/cmd_vel" to="$(arg move_base_cmd_topic)" />
+    <param name="oscillation_timeout" value="$(arg oscillation_timeout)" />
+    <param name="oscillation_distance" value="$(arg oscillation_distance)" />
+    <param name="max_planning_retries" value="$(arg max_planning_retries)" />
+    <param name="transform_tolerance" value="1.0" />
+    <param name="controller_frequency" value="5.0" />
+    <param name="controller_patience" value="130.0" />
+    <param name="planner_patience" value="5.0" />
+    <param name="base_global_planner" value="global_planner/GlobalPlanner" />
+    <param name="planner_frequency" value="$(arg planner_frequency)" />
+    <param name="recovery_behavior_enabled" value="true" />
+    <param name="clearing_rotation_allowed" value="false" />
+
+    <rosparam file="$(find NavOA_ros)/example/gazebo_limo/config/costmap_common_params.yaml" command="load" ns="global_costmap" />
+    <rosparam file="$(find NavOA_ros)/example/gazebo_limo/config/costmap_common_params.yaml" command="load" ns="local_costmap" />
+    <rosparam file="$(find NavOA_ros)/example/gazebo_limo/config/local_costmap_params.yaml" command="load" />
+    <rosparam file="$(find NavOA_ros)/example/gazebo_limo/config/global_costmap_params.yaml" command="load" />
+    <rosparam file="$(find NavOA_ros)/example/gazebo_limo/config/depth_obstacle_layers.yaml" command="load" ns="global_costmap" />
+    <rosparam file="$(find NavOA_ros)/example/gazebo_limo/config/global_planner_params.yaml" command="load" />
+    <rosparam file="$(find NavOA_ros)/param/base_local_planner_params.yaml" command="load" />
+
+    <!-- Force static layer to use external localization map topic. -->
+    <param name="global_costmap/static_layer/map_topic" value="$(arg global_map_topic)" />
+    <param name="global_costmap/static_layer/first_map_only" value="false" />
+    <param name="global_costmap/static_layer/subscribe_to_updates" value="true" />
+  </node>
+
+  <!-- Camera driver and localization still start externally. Source dut_ws too.
+       Set enable_depth_obstacles:=false if the detector is already running. -->
+
+
+  <!-- NavOA control and path splitting, without localization bringup. -->
+  <include file="$(find NavOA_ros)/example/gazebo_limo/launch/NavOA_gazebo_limo.launch">
+    <arg name="use_sim_time" value="$(arg use_sim_time)"/>
+    <arg name="use_depth_obstacles" value="$(arg use_depth_obstacles)"/>
+
+    <arg name="vel_filter_cmd_out_topic" value="/cmd_vel"/>
+    <arg name="ultrasonic_evade_lateral_speed" value="0.18"/>
+    <arg name="front_center_angle" value="1.57"/>
+    <arg name="return_to_previous_goal_enabled" value="false"/>
+    <arg name="path_progress_timeout" value="$(arg path_progress_timeout)"/>
+    <arg name="path_progress_distance" value="$(arg path_progress_distance)"/>
+    <arg name="path_replan_cooldown" value="$(arg path_replan_cooldown)"/>
+    <arg name="path_max_replan_attempts" value="$(arg path_max_replan_attempts)"/>
+    <arg name="empty_plan_threshold" value="$(arg empty_plan_threshold)"/>
+    <arg name="path_segment_length" value="$(arg path_segment_length)"/>
+    <arg name="path_reach_tolerance" value="$(arg path_reach_tolerance)"/>
+    <arg name="clear_costmaps_service" value="$(arg clear_costmaps_service)"/>
+    <arg name="goal_timeout_button_enabled" value="false"/>
+    <arg name="goal_timeout_button_topic" value="/app_controller/button"/>
+    <arg name="goal_timeout_button_id" value="9"/>
+    <arg name="goal_timeout_button_event_type" value="1"/>
+    <arg name="goal_timeout_button_release_event_type" value="0"/>
+    <arg name="goal_timeout_button_release_delay" value="0.10"/>
+    <arg name="goal_timeout_button_send_release" value="true"/>
+  </include>
+
+
+  <!-- Use NavOA RViz for map/navigation visualization. -->
+  <node if="$(arg launch_rviz)" name="rviz" pkg="rviz" type="rviz" output="screen"
+        args="-d $(arg rviz_config)" />
+
+</launch>

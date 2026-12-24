@@ -1,0 +1,49 @@
+# Catkin and CMake build products
+/build/
+/devel/
+/install/
+/build_isolated/
+/devel_isolated/
+/install_isolated/
+/NavOA_ws/build_isolated/
+/NavOA_ws/devel_isolated/
+/NavOA_ws/install_isolated/
+**/build/
+**/devel/
+**/install/
+
+# ROS runtime data and logs
+.ros/
+log/
+logs/
+**/log/
+**/logs/
+*.log
+
+# ROS bag recordings
+*.bag
+*.bag.active
+*.db3
+*.mcap
+
+# Python-generated cache files
+__pycache__/
+*.py[cod]
+
+# CMake and Ninja generated metadata
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+build.ninja
+.ninja_deps
+.ninja_log
+
+# C++ migration build and install trees (not source)
+/NavOA_ws/build_cpp/
+/NavOA_ws/install_cpp/
+/NavOA_ws/release_v2_arm64/
+/NavOA_ws/release_v2_arm64_lidar_candidate/
+/NavOA_ws/staging_cpp_launch/
+/NavOA_ws/staging_rf2o/
+/third_party/

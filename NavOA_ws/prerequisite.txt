@@ -1,0 +1,168 @@
+NavOA workspace — build prerequisites
+====================================
+
+Covers the C++ navigation stack: NavOA planning, runner, cartographer /
+cartographer_ros (forked with kidnap recovery), rf2o, lidar drivers, and the
+camera stack. Built with catkin_make_isolated --install into install_isolated/.
+
+No Conda is required. OSQP is linked statically; RKNN runtime stays dynamic.
+
+
+1. System requirements
+----------------------
+
+  - Ubuntu 20.04 (Focal Fossa)
+  - Architecture: aarch64 (RK3572 / RKNN3 NPU; RK3588 / RKNN2 also supported)
+  - ROS Noetic (system install, /opt/ros/noetic)
+  - GCC/G++ 9.4 (build-essential)
+
+
+2. Build toolchain
+------------------
+
+  - CMake >= 3.18      (required to build OSQP 1.0.0; Ubuntu 20.04 ships 3.16.3
+                        which is TOO OLD — this box uses /opt/cmake-3.18.6)
+  - git
+  - catkin_make_isolated  (ships with ROS Noetic; /opt/ros/noetic/bin)
+  - python3 + catkin_pkg, rospkg, empy  (for catkin / rosdep)
+
+
+3. ROS packages (installed via rosdep)
+--------------------------------------
+
+Run once (and after any package.xml change):
+
+    sudo rosdep init && rosdep update   # first time only
+    cd /userdata/humanoid_slamNav/NavOA_ws
+    rosdep install --from-paths src --ignore-src -r -y
+
+Build/exec dependencies (declared in package.xml, resolved by rosdep):
+
+  roscpp rospy std_msgs geometry_msgs nav_msgs sensor_msgs
+  visualization_msgs std_srvs actionlib actionlib_msgs rosgraph_msgs
+  tf tf2 tf2_ros tf2_eigen tf2_geometry_msgs rosconsole roslib rosbag
+  roslaunch robot_state_publisher rosmsg dynamic_reconfigure urdf
+  cv_bridge image_transport pcl_ros pcl_conversions image_geometry
+  costmap_2d move_base_msgs map_msgs rviz spatio_temporal_voxel_layer
+  message_generation message_runtime
+
+Runtime launch dependencies (launched, not build-linked):
+
+  move_base nav_core base_local_planner global_planner map_server
+
+Web / remote-control interface (rosbridge, port 9090):
+
+  rosbridge_server    (also needs python3-twisted, python3-autobahn)
+
+Status on this box: everything above is installed EXCEPT:
+  - ros-noetic-rosbridge-server  — MISSING. Install if the web/FastAPI interface is used:
+        sudo apt install ros-noetic-rosbridge-server
+  - ros-noetic-amcl              — MISSING. Only needed for the optional
+                                   SLAM-Toolbox/AMCL localization mode; the default
+                                   Cartographer localization does not use it.
+
+
+4. System libraries (non-ROS, with versions)
+--------------------------------------------
+
+    libceres-dev             1.14        (Cartographer optimization)
+    libpcl-dev               1.10        (point-cloud / obstacle layers)
+    liblua5.3-dev            5.3         (Cartographer Lua config)   [note A]
+    libprotobuf-dev          3.6         (Cartographer)
+    protobuf-compiler        3.6
+    libgoogle-glog-dev       0.4
+    libgflags-dev            2.2
+    libboost-all-dev         1.71
+    libopencv-dev            4.2.0       (marl_mapping pinned to 4.2.0)
+    libabsl-dev                           (declared; abseil is also vendored) [note B]
+    liburdfdom-headers-dev   1.0.4
+    libeigen3-dev            3.3
+    libcairo2-dev                          (Cartographer)
+    qtbase5-dev libqt5-core libqt5-gui libqt5-widgets   (cartographer_rviz)
+
+    Install in one command (covers the packages rosdep misses — see note):
+
+        sudo apt install -y \
+            libceres-dev libpcl-dev liblua5.3-dev libprotobuf-dev protobuf-compiler \
+            libgoogle-glog-dev libgflags-dev libboost-all-dev libopencv-dev \
+            liburdfdom-headers-dev libeigen3-dev libcairo2-dev \
+            qtbase5-dev libqt5core5a libqt5gui5 libqt5widgets5
+
+    rosdep already installs libceres-dev, libgflags-dev, libgoogle-glog-dev,
+    libcairo2-dev, libprotobuf-dev, protobuf-compiler, libeigen3-dev and
+    libboost-iostreams-dev; the rest above are NOT declared in any package.xml.
+    libabsl-dev is not in Ubuntu 20.04 apt and must be built from source (see
+    section 5 / note B). This is a BUILD-machine list only — a robot installing
+    the pre-built .deb needs none of these (nor CMake), only the deb's Depends.
+
+Status on this box: all of the above are available (libabsl is built from
+source under /usr/local — dpkg won't list it, but the compiler finds it).
+
+
+5. Third-party dependencies (vendored under tools/thirdparty)
+--------------------------------------------------------------
+
+Vendored in-tree under tools/thirdparty/ and committed to git (not /third_party/).
+
+  a) OSQP 1.0.0  (Apache-2.0) — statically linked into navoa_node.
+     - tools/thirdparty/osqp/include/osqp/osqp.h (+ osqp_configure.h)
+     - tools/thirdparty/osqp/lib/libosqpstatic.a
+
+  b) RKNN  (Rockchip proprietary) — dynamic, used by the DUNE model.
+     Backend selected by RKNN_BACKEND (default rknpu3, from device_profile.sh):
+     - rknpu3 (RK3572): tools/thirdparty/rknn3/include/rknn3_api.h
+                        tools/thirdparty/rknn3/Linux/aarch64/librknn3_api.so
+     - rknpu2 (RK3588): tools/thirdparty/rknn/rknn_api.h
+                        /usr/lib/librknnrt.so
+     At runtime the RKNN3 .so files must be on /usr/lib or LD_LIBRARY_PATH.
+
+  c) cartographer_ros_msgs overlay: tools/thirdparty/dep_overlay/
+     (prebuilt message package; resolved via CMAKE_PREFIX_PATH in the build scripts).
+
+  d) DUNE model (runtime data, not a build dep), committed in-tree:
+     - model_5000_obs_point_net_rk3572_v104_fp16.rknn (+ .weight)   [rknpu3/RK3572]
+     - model_5000_quant.rknn / model_5000_noquant.rknn              [rknpu2/RK3588]
+
+
+6. Build steps (summary)
+------------------------
+
+    cd /userdata/humanoid_slamNav/NavOA_ws
+    source /opt/ros/noetic/setup.bash
+    rosdep install --from-paths src --ignore-src -r -y
+
+    # Single switch for backend + model + target:
+    source src/NavOA_ros/device_profile.sh   # DEVICE=rk3572 (default) or rk3588
+
+    # Dev build (NavOA_ros only):
+    ./build_navoa.sh
+
+    # Full release build (.deb):
+    ./build_release_cpp.sh
+
+  - Third-party paths (OSQP / RKNN / cartographer_ros_msgs) resolve from
+    <ws>/tools/thirdparty inside NavOA_ros/CMakeLists.txt — no -D flags needed;
+    only -DRKNN_BACKEND=... (from device_profile.sh) is passed.
+  - Override any path with -DNAV_<NAME>=... if it differs.
+
+
+7. Notes / known discrepancies
+------------------------------
+
+  [A] Lua version: the forked cartographer package.xml still declares
+      `lua5.2-dev` (upstream leftover), but the release is built against
+      Lua 5.3 and this box has liblua5.3-dev. rosdep may try to pull
+      lua5.2-dev unnecessarily; ignore it.
+
+  [B] abseil: cartographer vendors abseil-cpp in-tree, and a source-built
+      copy exists under /usr/local (so `dpkg -s libabsl-dev` reports MISS
+      while the compiler still finds it). Either source is fine for the
+      cartographer build.
+
+  [C] Package name warning: NavOA_ros starts with an uppercase letter and
+      violates the ROS naming convention. Harmless warning, not a failure.
+
+  [D] catkin_make_isolated builds ALL 20 packages, including the forked
+      cartographer, sim2real_msg, and the ascam_ws camera stack. It is
+      RAM/time-heavy (cartographer + abseil + ceres); on the RK3572 consider
+      limiting parallelism if it OOMs.

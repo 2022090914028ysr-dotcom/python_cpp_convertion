@@ -1,0 +1,366 @@
+#!/bin/bash
+# Unified command entry for the C++ navigation candidate.
+# It wraps existing launch files. It does not open a motor serial port.
+set -u
+
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+CONF=${NAVCTL_CONFIG:-$REPO_ROOT/config/navctl.conf}
+
+NAV_RELEASE=${NAV_RELEASE:-}
+ROS_MASTER_URI=${ROS_MASTER_URI:-http://127.0.0.1:11521}
+ROS_MASTER_PORT=${ROS_MASTER_PORT:-11521}
+LIDAR_DEVICE=${LIDAR_DEVICE:-/dev/ttyACM0}
+LIDAR_BAUD=${LIDAR_BAUD:-512000}
+LIDAR_FRAME=${LIDAR_FRAME:-laser_frame}
+MAP_DIR=${MAP_DIR:-}
+MAP_CONFIRMED=${MAP_CONFIRMED:-0}
+LOG_DIR=${LOG_DIR:-/tmp/navctl-robit205}
+HARDWARE_MODE=${HARDWARE_MODE:-body_no_legs}
+ALLOW_CHASSIS_MOTION=${ALLOW_CHASSIS_MOTION:-0}
+
+if [ -f "$CONF" ]; then
+    # shellcheck disable=SC1090
+    source "$CONF"
+fi
+# Environment wins over the config file.
+NAV_RELEASE=${NAV_RELEASE_OVERRIDE:-$NAV_RELEASE}
+ROS_MASTER_URI=${ROS_MASTER_URI_OVERRIDE:-$ROS_MASTER_URI}
+LOG_DIR=${LOG_DIR_OVERRIDE:-$LOG_DIR}
+
+STATE_DIR="$LOG_DIR/state"
+PID_FILE="$STATE_DIR/session.pid"
+META_FILE="$STATE_DIR/session.meta"
+
+usage() {
+    cat <<'EOF'
+Usage: navctl <command> [target]
+
+  doctor                 Check architecture, Release, packages, lidar, map.
+  list                   List commands that this script can actually run.
+  status                 Show the session started by this script.
+  start lidar            Refused unless the configured lidar device exists.
+  start rf2o             RF2O plus static TF. Needs a /scan publisher.
+  start cartographer     Mapping Lua plus RF2O. Needs /scan. No motor serial.
+  start navoa            Not separate from planning-test; see that command.
+  start mapping          Refused while the lidar device is absent.
+  start localization     Refused until a site map is confirmed.
+  start navigation       Unsupported on body_no_legs. Cannot be enabled here.
+  start planning-test    NavOA on a private master, velocity on /isolated/navoa_cmd.
+  stop                   Stop only this script's session process group.
+  logs [--follow]        Show the current session log.
+
+Config: config/navctl.conf or NAVCTL_CONFIG.
+Release override: NAV_RELEASE_OVERRIDE.
+EOF
+}
+
+load_release() {
+    if [ -z "$NAV_RELEASE" ] || [ ! -f "$NAV_RELEASE/setup.bash" ]; then
+        echo "FAIL  Release setup.bash not found: ${NAV_RELEASE:-<empty>}" >&2
+        return 1
+    fi
+    # shellcheck disable=SC1091
+    source /opt/ros/noetic/setup.bash
+    # shellcheck disable=SC1090
+    source "$NAV_RELEASE/setup.bash"
+    export ROS_MASTER_URI
+    export ROS_HOME="$LOG_DIR/ros"
+    mkdir -p "$ROS_HOME" "$STATE_DIR"
+}
+
+session_alive() {
+    [ -f "$PID_FILE" ] || return 1
+    local pid
+    pid=$(cat "$PID_FILE" 2>/dev/null || true)
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+cmd_list() {
+    cat <<'EOF'
+supported:
+  doctor
+  list
+  status
+  logs
+  stop
+  start rf2o            (needs an existing /scan; opens no serial port)
+  start cartographer    (mapping Lua; needs /scan; opens no serial port)
+  start planning-test   (fake /scan, velocity topic /isolated/navoa_cmd)
+refused until hardware or a confirmed map is present:
+  start lidar           (device node must exist; this script will not open it)
+  start mapping         (launch includes nvilidar and would open the lidar port)
+  start localization    (needs MAP_CONFIRMED=1 and nav.pbstream/nav.yaml)
+unsupported on this machine:
+  start navigation      (body has no legs; chassis motion is disabled)
+  start navoa           (use planning-test; navoa_nav_only writes /cmd_vel)
+EOF
+}
+
+check_one() {
+    local level=$1
+    shift
+    echo "$level  $*"
+}
+
+cmd_doctor() {
+    local fail=0
+    if [ "$(uname -m)" = "aarch64" ]; then
+        check_one PASS "architecture aarch64"
+    else
+        check_one FAIL "architecture is $(uname -m), expected aarch64"
+        fail=1
+    fi
+    if [ -f /opt/ros/noetic/setup.bash ]; then
+        check_one PASS "ROS Noetic setup.bash"
+    else
+        check_one FAIL "ROS Noetic setup.bash missing"
+        fail=1
+    fi
+    if [ -n "$NAV_RELEASE" ] && [ -f "$NAV_RELEASE/setup.bash" ]; then
+        check_one PASS "Release $NAV_RELEASE"
+    else
+        check_one FAIL "Release setup.bash missing (${NAV_RELEASE:-empty})"
+        return 1
+    fi
+    load_release || return 1
+    local pkg
+    for pkg in NavOA_ros runner cartographer_ros rf2o_laser_odometry nvilidar_ros; do
+        if rospack find "$pkg" >/dev/null 2>&1; then
+            check_one PASS "rospack $pkg"
+        else
+            check_one FAIL "rospack $pkg"
+            fail=1
+        fi
+    done
+    local bin="$NAV_RELEASE/lib/NavOA_ros/navoa_node"
+    if [ -x "$bin" ] && ldd "$bin" | grep -q 'not found'; then
+        check_one FAIL "navoa_node has missing libraries"
+        fail=1
+    elif [ -x "$bin" ]; then
+        check_one PASS "navoa_node dynamic libraries resolve"
+    else
+        check_one FAIL "navoa_node missing"
+        fail=1
+    fi
+    local model
+    model=$(rospack find NavOA_ros)/example/gazebo_limo/pretrain_limo/model_5000_quant.rknn
+    if [ -f "$model" ]; then
+        check_one PASS "RKNN model present"
+    else
+        check_one FAIL "RKNN model missing"
+        fail=1
+    fi
+    if [ -e "$LIDAR_DEVICE" ]; then
+        check_one PASS "lidar device $LIDAR_DEVICE"
+    else
+        check_one WARN "lidar device $LIDAR_DEVICE is absent; baud $LIDAR_BAUD frame $LIDAR_FRAME not verified"
+    fi
+    if [ "$MAP_CONFIRMED" = "1" ] && [ -n "$MAP_DIR" ] && [ -f "$MAP_DIR/nav.pbstream" ] && [ -f "$MAP_DIR/nav.yaml" ]; then
+        check_one PASS "confirmed map $MAP_DIR"
+    else
+        check_one WARN "no confirmed site map (MAP_CONFIRMED=$MAP_CONFIRMED)"
+    fi
+    local lua="$NAV_RELEASE/share/cartographer_ros/configuration_files/livox_2d.lua"
+    local base="$NAV_RELEASE/share/cartographer_ros/configuration_files/map_builder.lua"
+    if [ -f "$lua" ] && [ -f "$base" ]; then
+        check_one PASS "Cartographer Lua and map_builder.lua"
+    else
+        check_one FAIL "Cartographer Lua missing"
+        fail=1
+    fi
+    if [ "$ALLOW_CHASSIS_MOTION" = "0" ]; then
+        check_one PASS "chassis motion disabled ($HARDWARE_MODE)"
+    else
+        check_one FAIL "ALLOW_CHASSIS_MOTION must stay 0 on body_no_legs"
+        fail=1
+    fi
+    if session_alive; then
+        check_one WARN "a navctl session is already running"
+    else
+        check_one PASS "no navctl session running"
+    fi
+    case ":$ROS_PACKAGE_PATH:" in
+        *Robit_SlamNav/NavOA_ws*) check_one WARN "ROS_PACKAGE_PATH contains the old workspace" ;;
+        *) check_one PASS "ROS_PACKAGE_PATH is Release plus Noetic" ;;
+    esac
+    [ "$fail" -eq 0 ]
+}
+
+ensure_master() {
+    if ss -ltn | awk '{print $4}' | grep -q ":$ROS_MASTER_PORT$"; then
+        echo "FAIL  port $ROS_MASTER_PORT is already in use; navctl will not attach to it" >&2
+        return 1
+    fi
+    setsid roscore -p "$ROS_MASTER_PORT" >"$LOG_DIR/roscore.log" 2>&1 < /dev/null &
+    echo $! >"$STATE_DIR/roscore.pid"
+    sleep 2
+}
+
+kill_tree() {
+    local pid=$1 signal=$2 child
+    [ -n "$pid" ] || return 0
+    for child in $(ps -o pid= --ppid "$pid" 2>/dev/null); do
+        kill_tree "$child" "$signal"
+    done
+    kill "-$signal" "$pid" 2>/dev/null || true
+}
+
+stop_session() {
+    local pid
+    if [ -f "$PID_FILE" ]; then
+        pid=$(cat "$PID_FILE" 2>/dev/null || true)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill_tree "$pid" INT
+            sleep 1
+            kill_tree "$pid" TERM
+        fi
+        rm -f "$PID_FILE"
+    fi
+    if [ -f "$STATE_DIR/roscore.pid" ]; then
+        pid=$(cat "$STATE_DIR/roscore.pid" 2>/dev/null || true)
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill_tree "$pid" INT
+            sleep 1
+            kill_tree "$pid" TERM
+        fi
+        rm -f "$STATE_DIR/roscore.pid"
+    fi
+    rm -f "$META_FILE"
+}
+
+cmd_start() {
+    local target=${1:-}
+    if [ -z "$target" ]; then
+        echo "FAIL  start needs a target" >&2
+        usage >&2
+        return 2
+    fi
+    if [ "$ALLOW_CHASSIS_MOTION" != "0" ] || [ "$HARDWARE_MODE" != "body_no_legs" ]; then
+        echo "FAIL  refusing start: hardware mode is $HARDWARE_MODE and motion flag is $ALLOW_CHASSIS_MOTION" >&2
+        return 1
+    fi
+    if session_alive; then
+        echo "FAIL  a navctl session is already running (pid $(cat "$PID_FILE"))" >&2
+        return 1
+    fi
+    load_release || return 1
+    mkdir -p "$LOG_DIR" "$STATE_DIR"
+    local launch="" extra=""
+    case "$target" in
+        lidar)
+            echo "FAIL  $LIDAR_DEVICE is not present, so lidar.launch was not started" >&2
+            [ -e "$LIDAR_DEVICE" ] || return 1
+            echo "FAIL  lidar start is disabled until a person confirms the port may be opened" >&2
+            return 1
+            ;;
+        mapping|localization)
+            echo "FAIL  $target is not started: it includes nvilidar and would open a serial port" >&2
+            echo "FAIL  localization also needs a confirmed site map (MAP_CONFIRMED is $MAP_CONFIRMED)" >&2
+            return 1
+            ;;
+        navigation)
+            echo "FAIL  navigation is unsupported. The body has no legs and chassis motion is disabled." >&2
+            return 1
+            ;;
+        navoa)
+            echo "FAIL  use 'start planning-test'. The installed navoa_nav_only launch writes /cmd_vel." >&2
+            return 1
+            ;;
+        rf2o)
+            launch="$REPO_ROOT/scripts/launch/node_rf2o.launch"
+            extra="WARN  RF2O is running without a lidar. /odom_rf2o stays empty until /scan exists."
+            ;;
+        cartographer)
+            launch="$REPO_ROOT/scripts/launch/node_cartographer.launch"
+            extra="WARN  Cartographer is running without a lidar. Do not treat a live process as a working map."
+            ;;
+        planning-test)
+            launch="$REPO_ROOT/scripts/launch/planning_test.launch"
+            ;;
+        *)
+            echo "FAIL  unknown target: $target" >&2
+            return 2
+            ;;
+    esac
+    ensure_master || return 1
+    local log="$LOG_DIR/session.log"
+    {
+        echo "time $(date -Is)"
+        echo "mode $target"
+        echo "launch $launch"
+        echo "release $NAV_RELEASE"
+        echo "master $ROS_MASTER_URI"
+        echo "hardware $HARDWARE_MODE"
+    } >"$log"
+    # The session leader is a new process group. stop kills only that group.
+    setsid roslaunch "$launch" >>"$log" 2>&1 < /dev/null &
+    local pid=$!
+    echo "$pid" >"$PID_FILE"
+    echo "$target" >"$META_FILE"
+    if [ "$target" = "planning-test" ]; then
+        setsid python3 "$REPO_ROOT/scripts/fake_scan.py" >>"$log" 2>&1 < /dev/null &
+        echo $! >"$STATE_DIR/fake_scan.pid"
+    fi
+    sleep 1
+    if ! kill -0 "$pid" 2>/dev/null; then
+        echo "FAIL  $target exited immediately. See $log" >&2
+        return 1
+    fi
+    echo "started $target pid $pid log $log"
+    [ -n "$extra" ] && echo "$extra"
+}
+
+cmd_stop() {
+    mkdir -p "$STATE_DIR"
+    if [ -f "$STATE_DIR/fake_scan.pid" ]; then
+        local fake
+        fake=$(cat "$STATE_DIR/fake_scan.pid" 2>/dev/null || true)
+        if [ -n "$fake" ] && kill -0 "$fake" 2>/dev/null; then
+            kill -INT -- "-$fake" 2>/dev/null || kill -INT "$fake" 2>/dev/null || true
+        fi
+        rm -f "$STATE_DIR/fake_scan.pid"
+    fi
+    stop_session
+    echo "stopped navctl session"
+}
+
+cmd_status() {
+    if session_alive; then
+        echo "running pid $(cat "$PID_FILE") mode $(cat "$META_FILE" 2>/dev/null || echo unknown)"
+        echo "master $ROS_MASTER_URI"
+        echo "log $LOG_DIR/session.log"
+        return 0
+    fi
+    echo "stopped"
+}
+
+cmd_logs() {
+    local log="$LOG_DIR/session.log"
+    if [ ! -f "$log" ]; then
+        echo "FAIL  no log at $log" >&2
+        return 1
+    fi
+    if [ "${1:-}" = "--follow" ]; then
+        tail -n 40 -f "$log"
+    else
+        tail -n 80 "$log"
+    fi
+}
+
+main() {
+    local cmd=${1:-}
+    shift || true
+    case "$cmd" in
+        ""|-h|--help|help) usage ;;
+        doctor) cmd_doctor ;;
+        list) cmd_list ;;
+        status) cmd_status ;;
+        start) cmd_start "${1:-}" ;;
+        stop) cmd_stop ;;
+        logs) cmd_logs "${1:-}" ;;
+        *) echo "FAIL  unknown command: $cmd" >&2; usage >&2; return 2 ;;
+    esac
+}
+
+main "$@"

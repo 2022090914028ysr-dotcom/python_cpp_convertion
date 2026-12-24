@@ -1,0 +1,52 @@
+<launch>
+  <!--
+    auto_mapping.launch
+    Full autonomous mapping (exploration) mode.
+    Starts sensors, Cartographer SLAM, and frontier exploration (explore_lite).
+    The robot will autonomously explore and build a map of the environment.
+
+    Requires (already running): move_base + NavOA (NavOA_ros: navoa_nav_only.launch)
+    — explore dispatches goals through move_base's actionlib + global costmap.
+
+    Usage:
+      roslaunch runner auto_mapping.launch
+  -->
+  <arg name="use_camera"          default="false"/>
+  <arg name="use_ultrasonic"      default="true"/>
+  <arg name="launch_rviz"         default="false"/>
+  <arg name="rviz_config"         default="$(find NavOA_ros)/example/gazebo_limo/rviz/robit_map.rviz"/>
+
+  <!-- Mapping mode args -->
+  <arg name="cartographer_config" default="livox_2d.lua"/>
+
+  <!-- Exploration args -->
+  <arg name="enable_exploration"  default="true"/>
+
+  <!-- Sensors -->
+  <include file="$(find runner)/launch/sensors.launch">
+    <arg name="use_camera"     value="$(arg use_camera)"/>
+    <arg name="use_ultrasonic" value="$(arg use_ultrasonic)"/>
+  </include>
+
+  <!-- Cartographer SLAM (mapping mode) -->
+  <node name="cartographer_node" pkg="cartographer_ros" type="cartographer_node"
+        args="-configuration_directory $(find cartographer_ros)/configuration_files
+               -configuration_basename $(arg cartographer_config)"
+        output="screen">
+    <remap from="scan" to="/scan" />
+    <remap from="odom" to="/odom" />
+  </node>
+
+  <!-- Occupancy grid -->
+  <node name="cartographer_occupancy_grid_node" pkg="cartographer_ros"
+        type="cartographer_occupancy_grid_node" args="-resolution 0.05" />
+
+  <!-- Frontier exploration (explore_lite / m-explore). Subscribes to move_base's
+       global costmap and dispatches goals through the move_base actionlib. -->
+  <include if="$(arg enable_exploration)"
+           file="$(find explore_lite)/launch/explore_navoa.launch"/>
+
+  <!-- RViz -->
+  <node if="$(arg launch_rviz)" name="rviz" pkg="rviz" type="rviz"
+        output="screen" args="-d $(arg rviz_config)"/>
+</launch>

@@ -1,0 +1,47 @@
+<launch>
+  <!--
+    cartographer.launch — Cartographer only, launched and stopped by
+    runner_manager as a supervised subprocess. It is NOT started by full.launch:
+    the robot boots idle and Cartographer comes up only when /runner/command
+    requests a mode.
+
+      mode:=mapping        build a fresh map (livox_2d.lua)
+      mode:=localization   localize against a saved map (load_state + fast_reloc)
+  -->
+  <arg name="mode" default="mapping"/>
+  <arg name="pbstream_file" default=""/>
+  <arg name="map_yaml" default=""/>
+  <arg name="odom_topic" default="/odom"/>
+
+  <!-- Mapping: fresh SLAM trajectory; occupancy grid publishes /map. -->
+  <group if="$(eval mode == 'mapping')">
+    <node name="cartographer_node" pkg="cartographer_ros" type="cartographer_node"
+          args="-configuration_directory $(find cartographer_ros)/configuration_files
+                 -configuration_basename livox_2d.lua"
+          output="screen">
+      <remap from="scan" to="/scan" />
+      <remap from="odom" to="$(arg odom_topic)" />
+    </node>
+    <node name="cartographer_occupancy_grid_node" pkg="cartographer_ros"
+          type="cartographer_occupancy_grid_node" args="-resolution 0.05" />
+  </group>
+
+  <!-- Localization: load a saved map; map_server serves /map for navigation. -->
+  <group if="$(eval mode == 'localization')">
+    <node name="cartographer_node" pkg="cartographer_ros" type="cartographer_node"
+          args="-configuration_directory $(find cartographer_ros)/configuration_files
+                 -configuration_basename livox_2d_localization_fast_reloc.lua
+                 -load_state_filename $(arg pbstream_file)"
+          output="screen">
+      <remap from="scan" to="/scan" />
+      <remap from="odom" to="$(arg odom_topic)" />
+    </node>
+    <node name="map_server" pkg="map_server" type="map_server"
+          args="$(arg map_yaml)" output="screen"/>
+    <node name="cartographer_occupancy_grid_node" pkg="cartographer_ros"
+          type="cartographer_occupancy_grid_node"
+          args="-resolution 0.05 -include_unfrozen_submaps=false">
+      <remap from="map" to="/carto_submap_viz" />
+    </node>
+  </group>
+</launch>

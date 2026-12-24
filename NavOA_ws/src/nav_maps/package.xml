@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="2">
+  <name>nav_maps</name>
+  <version>1.0.0</version>
+  <description>
+    Single map store for SLAM / localization / navigation. Holds all shipped
+    maps (.pbstream + .yaml + .pgm) plus the save/list helpers. Everything
+    resolves through $(find nav_maps)/maps — one station for map work.
+  </description>
+  <maintainer email="noreply@example.com">Robit</maintainer>
+  <license>proprietary</license>
+  <buildtool_depend>catkin</buildtool_depend>
+</package>

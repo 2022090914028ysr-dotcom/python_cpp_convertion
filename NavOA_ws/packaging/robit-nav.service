@@ -1,0 +1,18 @@
+[Unit]
+Description=Robit Navigation Runtime
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+RemainAfterExit=no
+ExecStart=/data/app/nav/run_robit_nav.sh start
+ExecStop=/data/app/nav/run_robit_nav.sh stop
+Restart=on-failure
+RestartSec=5
+WorkingDirectory=/data/app/nav
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

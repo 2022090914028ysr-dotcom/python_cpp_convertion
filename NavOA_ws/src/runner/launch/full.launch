@@ -1,0 +1,99 @@
+<launch>
+  <!--
+    full.launch
+    Top-level system launcher with mode selection.
+    Use the 'mode' argument to choose the system behavior.
+
+    Usage:
+      roslaunch runner full.launch mode:=mapping       # SLAM mapping
+      roslaunch runner full.launch mode:=localization   # Localization + navigation
+      roslaunch runner full.launch mode:=auto_mapping     # Autonomous mapping (exploration)
+      roslaunch runner full.launch mode:=sensors        # Sensor stack only
+
+    Default mode is manager: sensors + navigation + runner_manager boot up, but
+    Cartographer is NOT started — the robot boots idle (no localization, no
+    mapping). runner_manager launches Cartographer only when /runner/command
+    receives mode:mapping / mode:localization / load_map <name>.
+  -->
+  <arg name="mode"          default="manager"/>
+  <arg name="use_camera"    default="true"/>
+  <arg name="use_ultrasonic" default="true"/>
+  <arg name="launch_rviz"   default="false"/>
+  <arg name="pbstream_file" default=""/>
+  <arg name="map_yaml"      default=""/>
+
+  <!-- Mode selection -->
+  <include if="$(eval mode == 'mapping')"
+           file="$(find runner)/launch/mapping.launch">
+    <arg name="use_camera"     value="$(arg use_camera)"/>
+    <arg name="use_ultrasonic" value="$(arg use_ultrasonic)"/>
+    <arg name="launch_rviz"    value="$(arg launch_rviz)"/>
+  </include>
+
+  <include if="$(eval mode == 'localization')"
+           file="$(find runner)/launch/localization.launch">
+    <arg name="use_camera"     value="$(arg use_camera)"/>
+    <arg name="use_ultrasonic" value="$(arg use_ultrasonic)"/>
+    <arg name="launch_rviz"    value="$(arg launch_rviz)"/>
+    <arg name="pbstream_file"  value="$(arg pbstream_file)" if="$(eval pbstream_file != '')"/>
+    <arg name="map_yaml"       value="$(arg map_yaml)"      if="$(eval map_yaml != '')"/>
+  </include>
+
+  <include if="$(eval mode == 'auto_mapping')"
+           file="$(find runner)/launch/auto_mapping.launch">
+    <arg name="use_camera"     value="$(arg use_camera)"/>
+    <arg name="use_ultrasonic" value="$(arg use_ultrasonic)"/>
+    <arg name="launch_rviz"    value="$(arg launch_rviz)"/>
+  </include>
+
+  <include if="$(eval mode == 'sensors')"
+           file="$(find runner)/launch/sensors.launch">
+    <arg name="use_camera"     value="$(arg use_camera)"/>
+    <arg name="use_ultrasonic" value="$(arg use_ultrasonic)"/>
+    <arg name="launch_rviz"    value="$(arg launch_rviz)"/>
+  </include>
+
+  <!-- Manager mode: runner_manager OWNS Cartographer. Sensors, navigation,
+       rosbridge and the runner boot here, but Cartographer is NOT started until
+       /runner/command says mode:mapping / mode:localization / load_map <name>.
+       The robot boots idle: no localization, no mapping. -->
+  <group if="$(eval mode == 'manager')">
+    <!-- Always-on sensors (lidar, camera, ultrasonic, rf2o, IMU). Never killed. -->
+    <include file="$(find runner)/launch/sensors.launch">
+      <arg name="use_camera"     value="$(arg use_camera)"/>
+      <arg name="use_ultrasonic" value="$(arg use_ultrasonic)"/>
+      <arg name="launch_rviz"    value="$(arg launch_rviz)"/>
+    </include>
+
+    <!-- Runner: system lifecycle manager. Listens on /runner/command, publishes
+         /runner/status. Launches/stops Cartographer (cartographer.launch) and
+         the exploration child (m-explore) as supervised subprocesses. -->
+    <node pkg="runner" type="runner_manager" name="runner_manager" output="screen">
+      <param name="map_save_dir" value="$(find nav_maps)/maps"/>
+    </node>
+
+    <!-- Manual relocalization trigger (/relocalization_trigger) for nav.relocalize. -->
+    <node pkg="NavOA_ros" type="localization_recovery" name="localization_recovery" output="screen">
+      <param name="localization_mode" value="cartographer"/>
+      <remap from="/localization_status" to="/localization_recovery_status"/>
+    </node>
+
+    <!-- NavOA navigation stack (move_base + controllers). Started at the top
+         level so it persists across mode switches; the runner_manager only
+         toggles Cartographer trajectories, never this stack. -->
+    <include file="$(find NavOA_ros)/launch/navoa_nav_only.launch">
+      <arg name="use_sim_time"      value="false"/>
+      <arg name="enable_map_server" value="false"/>
+      <arg name="global_map_topic"  value="/map"/>
+      <arg name="launch_rviz"       value="false"/>
+    </include>
+
+    <!-- Clear the stale /move_base/GlobalPlanner/plan when a goal finishes. -->
+    <node pkg="runner" type="plan_clearer" name="plan_clearer" output="screen"/>
+
+    <!-- Web bridge for external applications (FastAPI / mobile app). -->
+    <node pkg="rosbridge_server" type="rosbridge_websocket" name="rosbridge_websocket" output="screen">
+      <param name="port" value="9090"/>
+    </node>
+  </group>
+</launch>

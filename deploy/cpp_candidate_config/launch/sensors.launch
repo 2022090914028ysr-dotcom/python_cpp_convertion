@@ -1,0 +1,86 @@
+<launch>
+  <arg name="use_camera" default="false"/>
+  <arg name="use_ultrasonic" default="false"/>
+  <!-- ascamera is not in this Release. Empty default avoids resolving a missing package when use_camera is false. -->
+  <arg name="argPath" default=""/>
+  <arg name="fps" default="30"/>
+  <arg name="launch_rviz" default="false"/>
+  <arg name="rviz_config" default="$(find NavOA_ros)/example/gazebo_limo/rviz/robit_map.rviz"/>
+
+  <!-- HP60C depth camera -->
+   <group if="$(arg use_camera)">
+    <node pkg="ascamera" name="ascamera_hp60c" type="ascamera_node" respawn="true" output="screen">
+      <param name="depth_width"  type="int" value="640"/>
+      <param name="depth_height" type="int" value="480"/>
+      <param name="rgb_width"    type="int" value="640"/>
+      <param name="rgb_height"   type="int" value="480"/>
+      <param name="fps"          type="int" value="$(arg fps)"/>
+      <param name="usb_bus_no"   type="int" value="-1"/>
+      <param name="usb_path"     type="str" value="null"/>
+      <param name="confiPath"    type="str" value="$(arg argPath)"/>
+      <param name="color_pcl"    type="boolean" value="false"/>
+      <param name="pub_mono8"    type="boolean" value="false"/>
+      <!-- pub_tfTree=false: the driver's own camera_link_0 -> ascamera_hp60c_depth_0
+           TF is an orphan tree (camera_link_0 has no parent) and competes with the
+           calibrated base_link -> ascamera_hp60c_depth_0 static TF published by
+           obstacle_detection.launch. Two parents for one frame intermittently splits
+           the TF graph, so ground_segmentation drops frames with "two or more
+           unconnected trees". Keep a single parent (base_link) only. -->
+      <param name="pub_tfTree"   type="boolean" value="false"/>
+    </node>
+
+ 
+   </group>
+
+  <!-- <node name="lidar_node"  pkg="lidar_ros"  type="lidar_node" output="screen" respawn="false" >
+    <param name="serial_name"                 type="string" value="/dev/ttyS4"/>  
+    <param name="serial_baud"                 type="int" value="230400"/>  
+    <param name="frame_id"                    type="string" value="laser_frame"/>
+    <param name="counterclockwise"            type="bool"   value="true"/>
+    <param name="angle_min"                   type="double" value="-180.0" />
+    <param name="angle_max"                   type="double" value="180" />
+    <param name="range_min"                   type="double" value="0.1" />
+    <param name="range_max"                   type="double" value="30" />
+    <param name="resolution_fixed"            type="bool"   value="false"/>
+    <param name="angle_corp_string"           type="string" value="" />
+    
+  </node>
+
+  <node pkg="tf2_ros" type="static_transform_publisher" name="base_link_to_laser"
+      args="0 0 0.0 0 0 0 base_link laser_frame" /> -->
+
+  <include file="$(find nvilidar_ros)/launch/lidar.launch" />
+
+  <node pkg="tf2_ros" type="static_transform_publisher" name="base_footprint_to_imu"
+      args="0 0 0.36 0 0 0 base_footprint imu_link" />
+
+  <node pkg="tf2_ros" type="static_transform_publisher" name="base_footprint_to_base_link"
+      args="0 0 0.45 0 0 0 base_footprint base_link" />
+  <!-- 2-way merge: /camscan + /scan -> /mergescan  (ultrasonic removed; used as virtual bumper in vel_filter) -->
+  <!-- <node pkg="ascamera" name="scan_merger" type="scan_merge.py" output="screen">
+    <param name="topics"        type="yaml"  value="['/scan', '/camscan','/voscan']"/>
+    <param name="angle_offsets" type="yaml"  value="[-0.7854, 0.0,0.0]"/>
+    <param name="output_frame"  type="str"   value="base_link"/>
+    <param name="timeout"       type="double" value="1.0"/>
+    <param name="pub_rate"     type="double" value="10"/>
+  </node> -->
+  <!-- RF2O is the only odometry source on this chain. EKF is not started here.
+       Child frame is base_footprint so it does not fight the static
+       base_footprint -> base_link transform. -->
+  <include file="$(find rf2o_laser_odometry)/launch/rf2o_laser_odometry.launch">
+    <arg name="publish_tf" value="true"/>
+    <arg name="base_frame_id" value="base_footprint"/>
+  </include>
+ 
+
+  <!-- IMU mux: prefer serial IMU (/imu_serial), fall back to ROS /imu -->
+  <node pkg="NavOA_ros" type="imu_mux.py" name="imu_mux" output="screen">
+    <param name="primary_topic" value="/imu_serial" />
+    <param name="fallback_topic" value="/imu" />
+    <param name="output_topic" value="/imu_mux" />
+    <param name="timeout" value="0.2" />
+  </node>
+
+
+</launch>
+   

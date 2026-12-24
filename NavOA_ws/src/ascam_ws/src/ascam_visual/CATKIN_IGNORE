@@ -1,0 +1,1 @@
+Not needed for the camera runtime: ascamera publishes rgb/depth/points directly and does not depend on this package. Downstream-only image/point processing demos.

@@ -1,0 +1,18 @@
+<launch>
+  <!-- Software-only planner. Velocity stays off /cmd_vel. No serial node. -->
+  <arg name="model" default="$(find NavOA_ros)/example/gazebo_limo/pretrain_limo/model_5000_quant.rknn"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="navctl_map_odom"
+        args="0 0 0 0 0 0 map odom"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="navctl_odom_footprint"
+        args="0 0 0 0 0 0 odom base_footprint"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="navctl_footprint_base"
+        args="0 0 0.45 0 0 0 base_footprint base_link"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="navctl_base_laser"
+        args="0 0 0.3 0 0 0 base_link laser_frame"/>
+  <node pkg="NavOA_ros" type="navoa_node" name="navoa_node" output="screen">
+    <param name="config_file" value="$(find NavOA_ros)/example/gazebo_limo/config/NavOA_planner_limo.yaml"/>
+    <param name="use_rknn" value="true"/>
+    <param name="dune_rknn" value="$(arg model)"/>
+    <remap from="/NavOA_cmd_vel" to="/isolated/navoa_cmd"/>
+  </node>
+</launch>

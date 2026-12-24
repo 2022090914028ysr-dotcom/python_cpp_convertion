@@ -1,0 +1,57 @@
+<?xml version="1.0"?>
+<launch>
+  <arg name="load_state_filename" default="$(find nav_maps)/maps/meeting_room.pbstream" />
+  <arg name="launch_rviz" default="true" />
+  <param name="/use_sim_time" value="false" />
+
+  <arg name="map_file" default="$(find nav_maps)/maps/meeting_room.yaml" />
+  <node name="map_server" pkg="map_server" type="map_server"
+        args="$(arg map_file)" output="screen">
+    <!-- map_server publishes on /map and /map_metadata by default -->
+  </node>
+  <!-- localization_jump_guard gates the map→odom transform, rejecting the
+       false ~180° global relocalizations Cartographer occasionally accepts on
+       a symmetric map. It must be the SOLE map→odom publisher, so start it
+       before cartographer_node (and set options.publish_to_tf = false in the
+       fast + slow localization .lua files so cartographer_node stops
+       broadcasting map→odom itself). -->
+  <!-- <node name="localization_jump_guard" pkg="cartographer_ros"
+        type="localization_jump_guard.py" output="screen">
+    <param name="base_frame"           value="base_footprint"/>
+    <param name="max_jump_translation" value="0.5"/>
+    <param name="max_jump_rotation"    value="30.0"/>
+    <param name="publish_rate"         value="100.0"/>
+  </node> -->
+
+  <!-- cartographer_node loads the .pbstream and auto-starts a trajectory
+       using the FAST Lua (livox_2d_localization_fast_reloc.lua). The
+       switch_lua node schedules a one-shot fast→slow swap at T=20 s,
+       capturing the current map→base_link pose so localization
+       continues seamlessly under the slow Lua. The same node also runs
+       the runtime score / offset / rotation guards. -->
+  <node name="cartographer_node" pkg="cartographer_ros" type="cartographer_node"
+        args="-configuration_directory $(find cartographer_ros)/configuration_files
+               -configuration_basename livox_2d_localization_fast_reloc.lua
+               -load_state_filename $(arg load_state_filename)" output="screen">
+    <remap from="scan" to="/scan" />
+    <!-- <remap from="odom" to="/odom" />       odom remap has ben done in sensors          -->
+    <!-- <remap from="odom" to="/odom_rf2o" /> -->   <!-- rf2o-only: comment above, uncomment this -->
+    <!-- <remap from="odom" to="/SMX/Odom_flat" />    leg-only: flattened leg odometry (z=0) -->
+  </node>
+
+
+  <!-- occupancy_grid_node publishes on /carto_submap_viz for debug/RViz only.
+       It is NOT /map — that comes from map_server above.
+       This lets you see where Cartographer places new submaps without affecting
+       the navigation costmap. -->
+  <node name="cartographer_occupancy_grid_node" pkg="cartographer_ros"
+        type="cartographer_occupancy_grid_node"
+        args="-resolution 0.05 -include_unfrozen_submaps=false">
+    <remap from="map" to="/carto_submap_viz" />
+  </node>
+
+    <!-- <node if="$(arg launch_rviz)" name="rviz" pkg="rviz" type="rviz" required="true"
+      args="-d $(find cartographer_ros)/configuration_files/demo_2d.rviz" /> -->
+    
+        
+</launch>

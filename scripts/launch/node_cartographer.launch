@@ -1,0 +1,16 @@
+<launch>
+  <arg name="config" default="livox_2d.lua"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="navctl_footprint_base"
+        args="0 0 0.45 0 0 0 base_footprint base_link"/>
+  <node pkg="tf2_ros" type="static_transform_publisher" name="navctl_base_laser"
+        args="0 0 0.3 0 0 0 base_link laser_frame"/>
+  <include file="$(find rf2o_laser_odometry)/launch/rf2o_laser_odometry.launch">
+    <arg name="publish_tf" value="true"/>
+    <arg name="base_frame_id" value="base_footprint"/>
+  </include>
+  <node pkg="cartographer_ros" type="cartographer_node" name="cartographer_node" output="screen"
+        args="-configuration_directory $(find cartographer_ros)/configuration_files -configuration_basename $(arg config)">
+    <remap from="scan" to="/scan"/>
+    <remap from="odom" to="/odom_rf2o"/>
+  </node>
+</launch>

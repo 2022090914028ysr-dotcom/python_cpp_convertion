@@ -1,0 +1,84 @@
+<launch>
+  <arg name="use_camera" default="false"/>
+  <arg name="use_ultrasonic" default="false"/>
+  
+  <arg name="fps" default="30"/>
+  <arg name="launch_rviz" default="false"/>
+  <arg name="rviz_config" default="$(find NavOA_ros)/example/gazebo_limo/rviz/robit_map.rviz"/>
+
+  <!-- HP60C depth camera -->
+   <group if="$(arg use_camera)">
+    <node pkg="ascamera" name="ascamera_hp60c" type="ascamera_node" respawn="true" output="screen">
+        <param name="depth_width"  type="int" value="640"/>
+        <param name="depth_height" type="int" value="480"/>
+        <param name="rgb_width"    type="int" value="640"/>
+        <param name="rgb_height"   type="int" value="480"/>
+        <param name="fps"          type="int" value="$(arg fps)"/>
+        <param name="usb_bus_no"   type="int" value="-1"/>
+        <param name="usb_path"     type="str" value="null"/>
+        <param name="confiPath"    type="str" value="$(find ascamera)/configurationfiles"/>
+        <param name="color_pcl"    type="boolean" value="false"/>
+        <param name="pub_mono8"    type="boolean" value="false"/>
+        <param name="pub_tfTree"   type="boolean" value="false"/>   <!-- keep false: we own the TF -->
+    </node>
+        <!-- bridge: base_link -> camera root (plain mount, camera is level) -->
+    <node pkg="tf2_ros" type="static_transform_publisher" name="cam_mount_tf"
+          args="0.10 0.00 -0.09  0.0 0.1396 0.0  base_link ascamera_hp60c_camera_link_0" />
+          <!-- 8°	    0.1396
+          10°	    0.1745
+          12.5°	  0.2182
+          15°	    0.2618
+          20.5    0.3578
+          25      0.4363 -->
+    <!-- optical edge: camera root -> the frame the cloud is actually stamped with -->
+    <node pkg="tf2_ros" type="static_transform_publisher" name="depth_optical_tf"
+          args="0 0 0  -0.5 0.5 -0.5 0.5  ascamera_hp60c_camera_link_0 ascamera_hp60c_ascamera_0" />
+
+   </group>
+
+  <include file="$(find lidar_ros)/launch/lidar.launch"/>
+
+  <node pkg="runner" type="lidar_upsample" name="lidar_upsample" output="screen">
+    <param name="input_topic"    type="str"    value="/scan_raw"/>
+    <param name="output_topic"   type="str"    value="/scan"/>
+    <param name="factor"         type="int"    value="8"/>
+    <param name="max_range_diff" type="double" value="0.5"/>
+  </node>
+
+  <!-- <include file="$(find tof_ros)/launch/tof_driver.launch"/> -->
+
+  <node pkg="tf2_ros" type="static_transform_publisher" name="base_footprint_to_base_link"
+      args="0 0 0.45 0 0 0 base_footprint base_link" />
+
+
+  <node pkg="tf2_ros" type="static_transform_publisher" name="base_footprint_to_imu"
+      args="0 0 0.36 0 0 0 base_footprint imu_link" />
+
+  <!-- 2-way merge: /camscan + /scan -> /mergescan  (ultrasonic removed; used as virtual bumper in vel_filter) -->
+  <!-- <node pkg="ascamera" name="scan_merger" type="scan_merge.py" output="screen">
+    <param name="topics"        type="yaml"  value="['/scan', '/camscan','/voscan']"/>
+    <param name="angle_offsets" type="yaml"  value="[-0.7854, 0.0,0.0]"/>
+    <param name="output_frame"  type="str"   value="base_link"/>
+    <param name="timeout"       type="double" value="1.0"/>
+    <param name="pub_rate"     type="double" value="10"/>
+  </node> -->
+  <include file="$(find rf2o_laser_odometry)/launch/rf2o_laser_odometry.launch" />
+  <!-- EKF fusion: rf2o (/odom_rf2o) + leg (SMX/Odom) + IMU (/imu/data) -> /odom + odom->base_link TF.
+       When the EKF is ON it is the SOLE publisher of /odom AND odom->base_link TF, so:
+         - the relays below must stay OFF (EKF supplies /odom directly), and
+         - rf2o publish_tf AND the leg node publish_tf must BOTH be false. -->
+  <!-- <include file="$(find rf2o_laser_odometry)/launch/ekf_fusion.launch" /> -->
+
+  <!-- ODOM SOURCE: rf2o laser odometry is relayed to /odom (EKF is off). This
+       feeds move_base velocity and the app's velocity telemetry (/odom). -->
+  <node pkg="topic_tools" type="relay" name="rf2o_odom_relay" args="/odom_rf2o /odom" />
+  <!-- <node pkg="topic_tools" type="relay" name="leg_odom_relay" args="/SMX/Odom /odom" /> -->
+
+
+
+
+  <node pkg="runner" type="status_state_node" name="status_state" output="screen"> </node>
+
+
+
+</launch>

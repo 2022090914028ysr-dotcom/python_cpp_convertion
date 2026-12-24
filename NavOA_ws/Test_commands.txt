@@ -1,0 +1,137 @@
+================================================================================
+ SlamNav / NavOA — Low-level test commands (simulate the mobile app via bridge)
+================================================================================
+
+These commands replicate exactly what the RobotControlBridge (Rust) sends to the
+low-level stack. Paste them one at a time and watch the robot respond.
+
+The runner listens on /runner/command (std_msgs/String) and publishes:
+  /runner/status  (JSON)      — mode, maps, cartographer_alive, loc/map/nav status
+  /runner/mode    (string)    — STANDBY | MAPPING | LOCALIZATION | AUTO_MAPPING | ...
+
+
+================================================================================
+ 0. SETUP (once per terminal)
+================================================================================
+source /opt/ros/noetic/setup.bash
+source /userdata/humanoid_slamNav/NavOA_ws/install_isolated/setup.bash
+
+
+================================================================================
+ 1. LIVE STATUS (run in a spare terminal to watch everything)
+================================================================================
+rostopic echo /runner/status              # full JSON status
+rostopic echo /runner/mode                # one-word mode
+rostopic echo /localization_status        # LOCALIZED HIGH/LOW/LOST/...
+rostopic echo /Nav_status                 # IDLE/NAVIGATING/ARRIVED/FAILED/...
+rosnode list                              # see which nodes are up
+
+
+================================================================================
+ 2. QUERY STATUS / LIST MAPS  (nav.getState / nav.map.list)
+================================================================================
+rostopic echo -n1 /runner/status
+
+rostopic pub -1 /runner/command std_msgs/String "data: 'list_maps'"
+rostopic echo -n1 /runner/status
+
+# Expected on fresh boot:  "mode":"STANDBY", "cartographer_alive":false,
+#                          "maps":["meeting_room.pbstream"]
+
+
+================================================================================
+ 3. LOAD A MAP  (nav.map.load "meeting_room")
+================================================================================
+rostopic pub -1 /runner/command std_msgs/String "data: 'load_map meeting_room'"
+
+# Wait ~5-10s (Cartographer starts + localizes), then check:
+rostopic echo -n1 /runner/mode            # -> LOCALIZATION
+rostopic echo -n1 /localization_status    # -> LOCALIZED HIGH (once converged)
+rosnode list | grep cartographer          # cartographer_node should appear
+
+# load latest saved map (no name):
+rostopic pub -1 /runner/command std_msgs/String "data: 'load_map'"
+
+
+================================================================================
+ 4. SEND A NAVIGATION GOAL  (nav.goto)
+================================================================================
+rostopic pub -1 /move_base_simple/goal geometry_msgs/PoseStamped \
+  "{header: {frame_id: 'map'}, pose: {position: {x: 1.0, y: 0.0, z: 0.0}, orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}}}"
+
+rostopic echo -n1 /Nav_status             # -> NAVIGATING ... then ARRIVED
+
+
+================================================================================
+ 5. CANCEL THE GOAL  (nav.cancel / nav.pause)
+================================================================================
+rostopic pub -1 /move_base/cancel actionlib_msgs/GoalID "{}"
+rostopic pub -1 /cmd_vel geometry_msgs/Twist "{}"
+
+
+================================================================================
+ 6. RELOCALIZE  (nav.relocalize)
+================================================================================
+rosservice call /relocalization_trigger "{}"
+
+
+================================================================================
+ 7. START MAPPING  (nav.map.start)
+================================================================================
+rostopic pub -1 /runner/command std_msgs/String "data: 'mode:mapping'"
+rostopic echo -n1 /runner/mode            # -> MAPPING
+
+# Autonomous mapping + exploration (nav.map.start auto=true):
+rostopic pub -1 /runner/command std_msgs/String "data: 'mode:auto_mapping'"
+
+
+================================================================================
+ 8. SAVE THE MAP  (nav.map.save "office")
+================================================================================
+rostopic pub -1 /runner/command std_msgs/String "data: 'save_map office'"
+
+# Verify all three files were written (pbstream + pgm + yaml):
+ls -la $(rospack find nav_maps)/maps/office.*
+
+# Save with auto name (timestamp):
+rostopic pub -1 /runner/command std_msgs/String "data: 'save_map'"
+
+
+================================================================================
+ 9. STOP / GO TO STANDBY  (nav.map.stop)
+================================================================================
+rostopic pub -1 /runner/command std_msgs/String "data: 'mode:sensors'"
+rostopic echo -n1 /runner/mode            # -> STANDBY
+rosnode list | grep cartographer          # -> gone (idle boot)
+
+
+================================================================================
+ 10. SHUTDOWN  (nav.shutdown)
+================================================================================
+rostopic pub -1 /runner/command std_msgs/String "data: 'shutdown'"
+
+
+================================================================================
+ COMMAND -> APP UI MAPPING
+================================================================================
+  App method            Low-level command / topic
+  --------------------  ----------------------------------------
+  nav.map.list          list_maps
+  nav.map.load X        load_map X            (empty -> latest)
+  nav.map.start         mode:mapping
+  nav.map.start(auto)   mode:auto_mapping
+  nav.map.stop          mode:sensors          (reports STANDBY)
+  nav.map.save X        save_map X
+  nav.goto              /move_base_simple/goal  (PoseStamped, frame "map")
+  nav.cancel / pause    /move_base/cancel + zero /cmd_vel
+  nav.relocalize        /relocalization_trigger  (std_srvs/Trigger)
+  status                /runner/status
+
+
+================================================================================
+ NOTES
+================================================================================
+- `rostopic echo -n1` is slow (~3s) on this box (Python cold start). Not an error.
+- After load_map / mode:mapping, give Cartographer ~5-10s before checking status.
+- `mode:sensors` is the command; the resulting reported mode is STANDBY.
+- Cartographer is NOT running on boot (idle). It only starts on load_map/mapping.

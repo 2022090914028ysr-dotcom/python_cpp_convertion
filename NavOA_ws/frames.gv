@@ -1,0 +1,9 @@
+digraph G {
+"ascamera_hp60c_camera_link_0" -> "ascamera_hp60c_color_0"[label="Broadcaster: /ascamera_hp60c\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 1793253550.578 sec old)\nBuffer length: 0.000 sec\n"];
+"base_link" -> "ascamera_hp60c_camera_link_0"[label="Broadcaster: /cam_mount_tf\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 1793253550.578 sec old)\nBuffer length: 0.000 sec\n"];
+"ascamera_hp60c_camera_link_0" -> "ascamera_hp60c_depth_0"[label="Broadcaster: /ascamera_hp60c\nAverage rate: 10000.000 Hz\nMost recent transform: 0.000 ( 1793253550.578 sec old)\nBuffer length: 0.000 sec\n"];
+edge [style=invis];
+ subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
+"Recorded at time: 1793253550.578"[ shape=plaintext ] ;
+ }->"base_link";
+}

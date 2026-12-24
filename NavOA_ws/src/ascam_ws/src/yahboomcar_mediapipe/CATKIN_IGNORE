@@ -1,0 +1,1 @@
+Not needed for the camera runtime: ascamera does not depend on this package. Downstream-only mediapipe demos.
